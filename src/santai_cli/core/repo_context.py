@@ -221,7 +221,7 @@ def build_repo_context_prompt(context: RepoContext) -> str:
             "  Example use: write_file(filepath='notes/test.md', content='Hi')",
             "",
             "- **read_file**: Read the contents of a file.",
-            "  Arguments: filepath (string)",
+            "  Arguments: filepath (string), start_line (integer, optional), end_line (integer, optional)",
             "",
             "- **list_dir**: List files in a directory.",
             "  Arguments: directory (optional, defaults to project root)",
