@@ -119,7 +119,7 @@ def push(
                 rel = file_path.relative_to(project_dir)
                 if not _should_include(rel, ignored_files):
                     continue
-                rel_str = str(rel)
+                rel_str = rel.as_posix()
                 curr_paths.add(rel_str)
                 zf.write(file_path, rel)
                 if (
