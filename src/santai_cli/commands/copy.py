@@ -108,6 +108,12 @@ def copy(
         console.print(f"[red]Error: Destination '{destination}' already exists.[/red]")
         raise typer.Exit(1)
 
+    if dest_path.is_relative_to(source_path):
+        console.print(
+            "[red]Error: Destination cannot be inside the source directory.[/red]"
+        )
+        raise typer.Exit(1)
+
     project_name = dest_path.name
 
     # Determine which files to exclude
