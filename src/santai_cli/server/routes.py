@@ -211,20 +211,31 @@ async def api_copy(req: CopyRequest) -> CopyResponse:
 
 def _resolve_cherry_pick_target(source_root: Path, target_arg: str) -> Path | None:
     """Resolve a target argument to a real path inside the source project."""
+    resolved_root = source_root.resolve()
+
     # Direct relative path
-    candidate = source_root / target_arg
+    candidate = (resolved_root / target_arg).resolve()
+    try:
+        candidate.relative_to(resolved_root)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: '{target_arg}' resolves outside source project",
+        ) from exc
     if candidate.exists():
-        return candidate.resolve()
+        return candidate
 
     # Search santai directories for a filename match
     name = Path(target_arg).name
     for dir_name in SANTAI_DIRS:
-        dir_path = source_root / dir_name
+        dir_path = resolved_root / dir_name
         if not dir_path.is_dir():
             continue
         for match in dir_path.rglob(name):
             if match.exists():
-                return match.resolve()
+                resolved_match = match.resolve()
+                if resolved_match.is_relative_to(resolved_root):
+                    return resolved_match
 
     return None
 
@@ -232,6 +243,8 @@ def _resolve_cherry_pick_target(source_root: Path, target_arg: str) -> Path | No
 def _collect_files(base: Path, target: Path) -> list[Path]:
     """Collect file paths under target, relative to base."""
     if target.is_file():
+        if target.name in SENSITIVE_FILES:
+            return []
         return [target.relative_to(base)]
 
     if not target.is_dir():
@@ -241,6 +254,8 @@ def _collect_files(base: Path, target: Path) -> list[Path]:
     for dirpath, dirnames, filenames in os.walk(target):
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRECTORIES]
         for fname in filenames:
+            if fname in SENSITIVE_FILES:
+                continue
             full = Path(dirpath) / fname
             files.append(full.relative_to(base))
 
@@ -274,6 +289,11 @@ async def api_cherry_pick(req: CherryPickRequest) -> CherryPickResponse:
     not_found: list[str] = []
 
     for target_arg in req.files:
+        if Path(target_arg).name in SENSITIVE_FILES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access denied: sensitive file '{target_arg}' cannot be cherry-picked",
+            )
         resolved = _resolve_cherry_pick_target(source, target_arg)
         if resolved is None:
             not_found.append(target_arg)
