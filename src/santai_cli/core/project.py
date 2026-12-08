@@ -399,7 +399,7 @@ def _resolve_link(
             if resolved.is_file():
                 try:
                     rel_path = resolved.relative_to(project_root)
-                    file_id = str(rel_path)
+                    file_id = rel_path.as_posix()
                     if file_id in file_map:
                         return file_id
                 except ValueError:
@@ -639,7 +639,7 @@ def _add_file_to_graph(
         return
     try:
         relative_path = file_path.relative_to(project_root)
-        file_id = str(relative_path)
+        file_id = relative_path.as_posix()
         stat = file_path.stat()
 
         nodes.append(

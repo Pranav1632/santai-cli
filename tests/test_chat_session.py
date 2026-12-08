@@ -1,6 +1,8 @@
 """Tests for ChatSession multi-turn message and tool-call ordering."""
 
-from santai_cli.core.chat import ChatMessage, ChatSession
+from pathlib import Path
+
+from santai_cli.core.chat import ChatMessage, ChatSession, execute_tool
 
 
 def _record_sample_tool_turn(
@@ -94,3 +96,27 @@ def test_direct_messages_append_and_clear() -> None:
     assert session.tool_turns == []
     assert session.to_anthropic_messages() == []
     assert session.to_openai_messages() == [{"role": "system", "content": "Keep me"}]
+
+
+def test_read_file_line_ranges(tmp_path: Path) -> None:
+    target = tmp_path / "notes" / "big.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("line1\nline2\nline3\nline4\nline5\n", encoding="utf-8")
+
+    res = execute_tool(
+        {
+            "name": "read_file",
+            "arguments": '{"filepath": "notes/big.txt", "start_line": 2, "end_line": 4}',
+        },
+        tmp_path,
+    )
+    assert res == "line2\nline3\nline4\n"
+
+    err = execute_tool(
+        {
+            "name": "read_file",
+            "arguments": '{"filepath": "notes/big.txt", "start_line": 4, "end_line": 2}',
+        },
+        tmp_path,
+    )
+    assert err.startswith("Error:")

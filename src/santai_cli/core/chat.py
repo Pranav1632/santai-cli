@@ -82,13 +82,24 @@ TOOLS = [
     },
     {
         "name": "read_file",
-        "description": "Read the contents of a file.",
+        "description": (
+            "Read the contents of a file. Optionally specify 1-based "
+            "start_line and end_line to read a specific line range."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "filepath": {
                     "type": "string",
                     "description": "The file path to read (relative to project root)",
+                },
+                "start_line": {
+                    "type": "integer",
+                    "description": "Optional 1-based starting line number (inclusive).",
+                },
+                "end_line": {
+                    "type": "integer",
+                    "description": "Optional 1-based ending line number (inclusive).",
                 },
             },
             "required": ["filepath"],
@@ -703,12 +714,26 @@ def _tool_read_file(tool_call: dict[str, Any], project_root: Path | None) -> str
     if not filepath:
         return "Error: filepath is required"
 
+    start_line = args.get("start_line")
+    end_line = args.get("end_line")
+    if start_line is not None and (isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1):
+        return "Error: start_line must be a positive integer (1-based)"
+    if end_line is not None and (isinstance(end_line, bool) or not isinstance(end_line, int) or end_line < 1):
+        return "Error: end_line must be a positive integer (1-based)"
+    if start_line is not None and end_line is not None and end_line < start_line:
+        return "Error: end_line must be >= start_line"
+
     try:
         path = _resolve_path(filepath, project_root)
     except PathTraversalError as e:
         return f"Error: {e}"
     try:
         content = path.read_text(encoding="utf-8")
+        if start_line is not None or end_line is not None:
+            lines = content.splitlines(keepends=True)
+            s_idx = (start_line - 1) if start_line is not None else 0
+            e_idx = end_line if end_line is not None else len(lines)
+            content = "".join(lines[s_idx:e_idx])
         max_len = 100000
         if len(content) > max_len:
             content = content[:max_len] + (
