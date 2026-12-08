@@ -239,14 +239,45 @@ class ChatSession:
     # Each entry pairs the assistant's tool_calls with their results for one turn.
     tool_turns: list[dict[str, Any]] = field(default_factory=list)
     project_root: Path | None = None
+    # Chronological log of ("msg", ChatMessage) and ("tool", dict) entries so
+    # multi-turn tool calls stay attached to the turn that produced them.
+    _timeline: list[tuple[str, Any]] = field(
+        default_factory=list, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        for msg in self.messages:
+            self._timeline.append(("msg", msg))
+        for turn in self.tool_turns:
+            self._timeline.append(("tool", turn))
+
+    def _sync_timeline(self) -> list[tuple[str, Any]]:
+        """Sync any direct appends to messages/tool_turns and return the timeline."""
+        tracked_msgs = {id(item) for kind, item in self._timeline if kind == "msg"}
+        tracked_tools = {id(item) for kind, item in self._timeline if kind == "tool"}
+        for msg in self.messages:
+            if id(msg) not in tracked_msgs:
+                self._timeline.append(("msg", msg))
+                tracked_msgs.add(id(msg))
+        for turn in self.tool_turns:
+            if id(turn) not in tracked_tools:
+                self._timeline.append(("tool", turn))
+                tracked_tools.add(id(turn))
+        return self._timeline
 
     def add_user_message(self, content: str) -> None:
         """Add a user message to the conversation."""
-        self.messages.append(ChatMessage(role="user", content=content))
+        self._sync_timeline()
+        msg = ChatMessage(role="user", content=content)
+        self.messages.append(msg)
+        self._timeline.append(("msg", msg))
 
     def add_assistant_message(self, content: str) -> None:
         """Add an assistant response to the conversation."""
-        self.messages.append(ChatMessage(role="assistant", content=content))
+        self._sync_timeline()
+        msg = ChatMessage(role="assistant", content=content)
+        self.messages.append(msg)
+        self._timeline.append(("msg", msg))
 
     def add_tool_turn(
         self,
@@ -254,33 +285,36 @@ class ChatSession:
         results: list[tuple[str, dict[str, Any], str]],
     ) -> None:
         """Record one round of tool calls and their results."""
-        self.tool_turns.append(
-            {
-                "calls": tool_calls,
-                "results": [
-                    {
-                        "tool_name": name,
-                        "tool_use_id": inp.get("id", "unknown"),
-                        "content": content,
-                    }
-                    for name, inp, content in results
-                ],
-            }
-        )
+        self._sync_timeline()
+        turn = {
+            "calls": tool_calls,
+            "results": [
+                {
+                    "tool_name": name,
+                    "tool_use_id": inp.get("id", "unknown"),
+                    "content": content,
+                }
+                for name, inp, content in results
+            ],
+        }
+        self.tool_turns.append(turn)
+        self._timeline.append(("tool", turn))
 
     def clear(self) -> None:
         """Clear conversation history (keeps system prompt)."""
         self.messages.clear()
         self.tool_turns.clear()
+        self._timeline.clear()
 
     def to_anthropic_messages(self) -> list[dict[str, Any]]:
         """Convert messages to Anthropic API format."""
-        msgs: list[dict[str, Any]] = [
-            {"role": m.role, "content": m.content}
-            for m in self.messages
-            if m.role in ("user", "assistant")
-        ]
-        for turn in self.tool_turns:
+        msgs: list[dict[str, Any]] = []
+        for kind, item in self._sync_timeline():
+            if kind == "msg":
+                if item.role in ("user", "assistant"):
+                    msgs.append({"role": item.role, "content": item.content})
+                continue
+
             # Assistant message containing the tool_use blocks
             msgs.append(
                 {
@@ -292,7 +326,7 @@ class ChatSession:
                             "name": tc["name"],
                             "input": json.loads(tc.get("arguments", "{}") or "{}"),
                         }
-                        for tc in turn["calls"]
+                        for tc in item["calls"]
                     ],
                 }
             )
@@ -306,7 +340,7 @@ class ChatSession:
                             "tool_use_id": r["tool_use_id"],
                             "content": r["content"],
                         }
-                        for r in turn["results"]
+                        for r in item["results"]
                     ],
                 }
             )
@@ -317,12 +351,12 @@ class ChatSession:
         msgs: list[dict[str, Any]] = []
         if self.system_prompt:
             msgs.append({"role": "system", "content": self.system_prompt})
-        msgs.extend(
-            {"role": m.role, "content": m.content}
-            for m in self.messages
-            if m.role in ("user", "assistant")
-        )
-        for turn in self.tool_turns:
+        for kind, item in self._sync_timeline():
+            if kind == "msg":
+                if item.role in ("user", "assistant"):
+                    msgs.append({"role": item.role, "content": item.content})
+                continue
+
             # Assistant message with tool_calls array
             msgs.append(
                 {
@@ -337,12 +371,12 @@ class ChatSession:
                                 "arguments": tc.get("arguments", "{}") or "{}",
                             },
                         }
-                        for tc in turn["calls"]
+                        for tc in item["calls"]
                     ],
                 }
             )
             # One tool message per result
-            for r in turn["results"]:
+            for r in item["results"]:
                 msgs.append(
                     {
                         "role": "tool",
